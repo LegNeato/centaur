@@ -886,7 +886,7 @@ async fn repository_access_tracks_the_current_channel_and_audience() {
         ("can_subscribe_group", json!(99)),
         (
             "can_subscribe_group",
-            json!({"direct_members":[7],"direct_subgroups":[]}),
+            json!({"direct_members":[999],"direct_subgroups":[]}),
         ),
         (
             "can_subscribe_group",
@@ -902,6 +902,51 @@ async fn repository_access_tracks_the_current_channel_and_audience() {
         );
     }
     change(path, json!({"stream":channel}));
+    for name in [
+        "role:owners",
+        "role:administrators",
+        "role:moderators",
+        "role:fullmembers",
+        "role:members",
+        "role:nobody",
+        "role:everyone",
+        "role:internet",
+        "role:future",
+    ] {
+        change(
+            "/chat/api/v1/user_groups",
+            json!({"user_groups":[{"id":17,"is_system_group":true,"name":name}]}),
+        );
+        assert_eq!(
+            client.internal_github_channel(42.into()).await.unwrap(),
+            !matches!(name, "role:everyone" | "role:internet" | "role:future"),
+            "{name}"
+        );
+    }
+    change("/chat/api/v1/user_groups", json!({"user_groups":[named]}));
+    let mut no_legacy = member.clone();
+    no_legacy.as_object_mut().unwrap().remove("is_guest");
+    change("/chat/api/v1/users", json!({"members":[no_legacy]}));
+    assert!(client.internal_github_channel(42.into()).await.unwrap());
+    let mut custom = json!({"id":18,"name":"team","is_system_group":false,"members":[7],"direct_subgroup_ids":[],
+        "can_join_group":17});
+    let mut selected = channel.clone();
+    selected["can_subscribe_group"] = json!(18);
+    change(path, json!({"stream":selected}));
+    change(
+        "/chat/api/v1/user_groups",
+        json!({"user_groups":[named,custom]}),
+    );
+    assert!(client.internal_github_channel(42.into()).await.unwrap());
+    custom["can_join_group"] = json!(999);
+    change(
+        "/chat/api/v1/user_groups",
+        json!({"user_groups":[named,custom]}),
+    );
+    assert!(!client.internal_github_channel(42.into()).await.unwrap());
+    change("/chat/api/v1/user_groups", json!({"user_groups":[named]}));
+    change(path, json!({"stream":channel}));
+
     for (field, value) in [
         ("role", json!(600)),
         ("role", json!(999)),

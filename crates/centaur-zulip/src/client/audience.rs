@@ -32,14 +32,77 @@ struct Group {
     id: u64,
     name: String,
     is_system_group: bool,
+    members: Option<Vec<UserId>>,
+    direct_subgroup_ids: Option<Vec<u64>>,
+    can_join_group: Option<GroupSetting>,
+    deactivated: Option<bool>,
 }
 
 #[derive(Deserialize)]
 struct Account {
     user_id: UserId,
-    is_guest: bool,
+    is_guest: Option<bool>,
     role: u16,
     is_active: bool,
+}
+
+fn internal_system_group(group: &Group) -> bool {
+    group.is_system_group
+        && matches!(
+            group.name.as_str(),
+            "role:nobody"
+                | "role:owners"
+                | "role:administrators"
+                | "role:moderators"
+                | "role:fullmembers"
+                | "role:members"
+        )
+}
+
+// Resolve explicit users and built-in roles from the authoritative directory.
+// A named custom group is verifiable here when its direct membership,
+// subgroups and its own self-join rule can all be proved internal.
+fn internal_setting(
+    setting: &GroupSetting,
+    accounts: &HashMap<UserId, bool>,
+    groups: &HashMap<u64, Group>,
+    allow_custom: bool,
+) -> bool {
+    let known_users = |users: &[UserId]| users.iter().all(|id| accounts.get(id) == Some(&true));
+    let known_system_groups = |ids: &[u64]| {
+        ids.iter()
+            .all(|id| groups.get(id).is_some_and(internal_system_group))
+    };
+    match setting {
+        GroupSetting::Inline {
+            direct_members,
+            direct_subgroups,
+        } => {
+            known_users(direct_members)
+                && direct_subgroups.iter().all(|id| {
+                    internal_setting(&GroupSetting::Named(*id), accounts, groups, allow_custom)
+                })
+        }
+        GroupSetting::Named(id) => {
+            let Some(group) = groups.get(id) else {
+                return false;
+            };
+            if group.is_system_group {
+                return internal_system_group(group);
+            }
+            allow_custom
+                && group.deactivated != Some(true)
+                && group.members.as_deref().is_some_and(known_users)
+                && group
+                    .direct_subgroup_ids
+                    .as_deref()
+                    .is_some_and(known_system_groups)
+                && group
+                    .can_join_group
+                    .as_ref()
+                    .is_some_and(|join| internal_setting(join, accounts, groups, false))
+        }
+    }
 }
 
 impl ZulipClient {
@@ -73,35 +136,31 @@ impl ZulipClient {
         {
             return Ok(false);
         }
-        let no_self_subscription = match stream.can_subscribe_group {
-            GroupSetting::Named(id) => {
-                let groups: Groups = self.call(self.request(Method::GET, "user_groups")).await?;
-                groups.user_groups.iter().any(|group| {
-                    group.id == id && group.is_system_group && group.name == "role:nobody"
-                })
+        let group_list: Groups = self.call(self.request(Method::GET, "user_groups")).await?;
+        let mut groups = HashMap::new();
+        for group in group_list.user_groups {
+            if groups.insert(group.id, group).is_some() {
+                return Ok(false);
             }
-            GroupSetting::Inline {
-                direct_members,
-                direct_subgroups,
-            } => direct_members.is_empty() && direct_subgroups.is_empty(),
-        };
-        if !no_self_subscription {
-            return Ok(false);
         }
         let users: Users = self.call(self.request(Method::GET, "users")).await?;
+        let mut accounts = HashMap::with_capacity(users.members.len());
+        for user in users.members {
+            let internal = user.is_active
+                && user.is_guest != Some(true)
+                && matches!(user.role, 100 | 200 | 300 | 400);
+            if accounts.insert(user.user_id, internal).is_some() {
+                return Ok(false);
+            }
+        }
+        if !internal_setting(&stream.can_subscribe_group, &accounts, &groups, true) {
+            return Ok(false);
+        }
         // Fetch the complete membership last. A subscriber missing from the
         // directory (including a newly created account) must deny access.
         let members: Subscribers = self
             .call(self.request(Method::GET, &format!("{path}/members")))
             .await?;
-        let mut accounts = HashMap::with_capacity(users.members.len());
-        for user in users.members {
-            let internal =
-                user.is_active && !user.is_guest && matches!(user.role, 100 | 200 | 300 | 400);
-            if accounts.insert(user.user_id, internal).is_some() {
-                return Ok(false);
-            }
-        }
         Ok(members
             .subscribers
             .iter()
