@@ -503,6 +503,7 @@
       "allOf": [{ "$ref": "#/definitions/podScheduling" }],
       "type": "object",
       "properties": {
+        "zulipGithubCliReads": { "type": "boolean" },
         "syncInfraSecrets": { "type": "boolean" },
         "mcpEnabled": { "type": "boolean" },
         "mcpPublicUrl": { "type": "string" },

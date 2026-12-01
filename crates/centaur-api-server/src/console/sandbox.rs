@@ -236,15 +236,9 @@ pub(crate) async fn authenticate_sandbox(
         }
         (None, Some(principal_id))
     } else {
-        let Some(proxy) = find_console_proxy(&pool, &claims.proxy_id)
-            .await
-            .map_err(|error| ApiError::Internal(error.to_string()))?
-        else {
+        let Some(proxy) = bound_proxy(&pool, &claims).await? else {
             return Ok(SandboxAuthentication::Invalid);
         };
-        if !valid_proxy_binding(&proxy, &claims) {
-            return Ok(SandboxAuthentication::Invalid);
-        }
         let principal_id = proxy.principal_id;
         (Some(proxy), principal_id)
     };
@@ -368,6 +362,15 @@ fn unverified_audience(token: &str) -> Option<String> {
         .get("aud")?
         .as_str()
         .map(str::to_owned)
+}
+
+pub(crate) async fn bound_proxy(
+    pool: &sqlx::PgPool,
+    claims: &SandboxClaims,
+) -> Result<Option<ConsoleProxy>, ApiError> {
+    Ok(find_console_proxy(pool, &claims.proxy_id)
+        .await?
+        .filter(|proxy| valid_proxy_binding(proxy, claims)))
 }
 
 fn valid_proxy_binding(proxy: &ConsoleProxy, claims: &SandboxClaims) -> bool {

@@ -16,6 +16,15 @@ requests to Console and configures managed proxies to poll this service through
 `IRON_CONTROL_PROXY_SYNC_URL`. The tenancy proxy points
 `IRON_TENANCY_CONFIG_URL` at the Code Mode route.
 
+With `apiRs.zulipGithubCliReads` enabled, stock `gh` and Git HTTPS clients
+can read repositories from a sandbox bound to an eligible Zulip topic. For
+each authenticated request, the sandbox proxy presents its own GitHub egress
+credential to api-rs. The API verifies the current sandbox, topic and channel
+audience before supplying the proxy with a read-only installation token.
+Store that token as `GITHUB_READ_TOKEN` alongside the connector's
+`GITHUB_TOKEN` in the Secret named by `apiRs.zulipGithubTokenSecret`.
+Issue and pull request creation use the GitHub connector.
+
 ## Environment
 
 - `IRON_CONTROL_DATABASE_URL` — Console database server URL. It may include the database name.

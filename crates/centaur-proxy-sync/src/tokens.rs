@@ -117,6 +117,21 @@ pub(crate) async fn append_sandbox_token(
         iat,
         exp: iat + PROXY_TOKEN_LIFETIME,
     };
+    if let (Some(broker), Some(signing_key)) = (&state.github, &state.jwt_secret)
+        && proxy.principal_field("kind").as_str() == Some("zulip_channel")
+    {
+        let credential = jwt(
+            &json!({
+                "iss": SANDBOX_TOKEN_ISSUER,
+                "aud": "centaur-github-egress",
+                "iat": token.iat, "exp": token.exp,
+                "sub": oid("prn", principal_id),
+                "proxy_id": token.proxy_id, "sandbox_id": token.sandbox_id,
+            }),
+            signing_key,
+        )?;
+        config.transforms.push(broker.transform(&credential));
+    }
     if let Some(secret) = sandbox_secret(state, proxy, token).await? {
         config.secrets.push(secret);
     }

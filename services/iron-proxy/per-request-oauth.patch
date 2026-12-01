@@ -1,0 +1,142 @@
+diff --git a/internal/transform/oauth/grant.go b/internal/transform/oauth/grant.go
+index 8100aea..e226103 100644
+--- a/internal/transform/oauth/grant.go
++++ b/internal/transform/oauth/grant.go
+@@ -9,6 +9,7 @@ import (
+ 	"log/slog"
+ 	"net/http"
+ 	"sort"
++	"time"
+ 
+ 	"github.com/zeebo/blake3"
+ 	"golang.org/x/oauth2"
+@@ -52,6 +53,22 @@ func (e *tokenEntry) tokenSourceFor(ctx context.Context) (oauth2.TokenSource, er
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	if e.perRequest {
++		// A live authorization decision belongs only to this caller. Never reuse
++		// an access token or a context captured by an earlier HTTP request.
++		transport := http.DefaultClient.Transport
++		if transport == nil {
++			transport = http.DefaultTransport
++		}
++		client := &http.Client{
++			Transport:     &headerInjectingTransport{headers: headers, base: transport},
++			Timeout:       10 * time.Second,
++			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
++		}
++		ctx = context.WithValue(ctx, oauth2.HTTPClient, client)
++		return clientCredentialsTokenSource(ctx, vals, e.scopes, e.cfgEndpoint)
++	}
++
+ 	var fingerprint [32]byte
+ 	copy(fingerprint[:], h.Sum(nil))
+ 
+@@ -325,6 +342,13 @@ func clientCredentialsTokenSource(ctx context.Context, vals map[string]string, s
+ // refresh token) is unrecoverable and needs a human, so it logs at error
+ // level; everything else is potentially transient and logs at warn.
+ func (e *tokenEntry) logMintFailure(err error) string {
++	// Never include a live broker's response body or error fields in audit or logs.
++	if e.perRequest {
++		if e.logger != nil {
++			e.logger.Warn("oauth_token live authorization failed")
++		}
++		return "live_authorization_failed"
++	}
+ 	reason, unrecoverable := classifyMintError(err)
+ 	level := slog.LevelWarn
+ 	if unrecoverable {
+diff --git a/internal/transform/oauth/oauth.go b/internal/transform/oauth/oauth.go
+index 4eed1cd..02efc08 100644
+--- a/internal/transform/oauth/oauth.go
++++ b/internal/transform/oauth/oauth.go
+@@ -135,6 +135,7 @@ type OAuth struct {
+ // tokenEntry is one resolved entry from config.tokens.
+ type tokenEntry struct {
+ 	grant       string
++	perRequest  bool
+ 	scopes      []string
+ 	rules       []hostmatch.Rule
+ 	header      string
+@@ -199,6 +200,15 @@ func newFromConfig(c config, logger *slog.Logger, buildSource sourceBuilder) (*O
+ func isSet(n yaml.Node) bool { return n.Kind != 0 }
+ 
+ func buildEntry(tc tokenEntryConfig, logger *slog.Logger, buildSource sourceBuilder) (*tokenEntry, *tokenEndpoint, error) {
++	// A distinct grant makes older proxy versions reject this configuration.
++	perRequest := tc.Grant == "per_request_client_credentials"
++	if perRequest {
++		if !tc.Require {
++			return nil, nil, fmt.Errorf("per_request_client_credentials requires require: true")
++		}
++		tc.Grant = grantClientCredentials
++	}
++
+ 	switch tc.Grant {
+ 	case grantRefreshToken, grantClientCredentials, grantPassword, grantJWTBearer:
+ 	default:
+@@ -248,6 +258,7 @@ func buildEntry(tc tokenEntryConfig, logger *slog.Logger, buildSource sourceBuil
+ 
+ 	return &tokenEntry{
+ 		grant:                 tc.Grant,
++		perRequest:            perRequest,
+ 		scopes:                tc.Scopes,
+ 		rules:                 rules,
+ 		header:                header,
+diff --git a/internal/transform/oauth/oauth_test.go b/internal/transform/oauth/oauth_test.go
+index 93d040e..62f950a 100644
+--- a/internal/transform/oauth/oauth_test.go
++++ b/internal/transform/oauth/oauth_test.go
+@@ -1100,3 +1100,52 @@ tokens:
+ 	require.Equal(t, transform.ActionContinue, res.Action)
+ 	require.Equal(t, "Bearer minted-token", req.Header.Get("Authorization"))
+ }
++
++func TestPerRequestClientCredentials(t *testing.T) {
++	var revoked atomic.Bool
++	server := newTokenServer(t, func(form url.Values) (int, map[string]any) {
++		require.Equal(t, "client_credentials", form.Get("grant_type"))
++		if revoked.Load() {
++			return http.StatusForbidden, map[string]any{"error": "access_denied"}
++		}
++		return http.StatusOK, map[string]any{"access_token": "approved", "expires_in": 3600, "token_type": "Bearer"}
++	})
++	redirected := newTokenServer(t, nil)
++	redirect := httptest.NewServer(http.RedirectHandler(redirected.URL, http.StatusTemporaryRedirect))
++	t.Cleanup(redirect.Close)
++
++	setup := func(endpoint string) *OAuth {
++		return buildTransformWith(t, fmt.Sprintf(`tokens:
++  - grant: per_request_client_credentials
++    client_id: {type: env, var: CID}
++    client_secret: {type: env, var: CSECRET}
++    require: true
++    token_endpoint: %s
++    rules: [{host: api.github.com}]
++`, endpoint), ccBuilder())
++	}
++	run := func(ctx context.Context, o *OAuth, want transform.TransformAction) {
++		t.Helper()
++		req := newRequest(t, http.MethodGet, "https://api.github.com/repos/example/repo")
++		res, err := o.TransformRequest(ctx, newContext(), req)
++		require.NoError(t, err)
++		require.Equal(t, want, res.Action)
++		if want == transform.ActionContinue {
++			require.Equal(t, "Bearer approved", req.Header.Get("Authorization"))
++		} else {
++			require.Empty(t, req.Header.Get("Authorization"))
++		}
++	}
++	o := setup(server.URL)
++	first, cancel := context.WithCancel(t.Context())
++	run(first, o, transform.ActionContinue)
++	cancel()
++	run(first, o, transform.ActionReject)
++	run(t.Context(), o, transform.ActionContinue)
++	revoked.Store(true)
++	run(t.Context(), o, transform.ActionReject)
++	require.Equal(t, 3, server.Calls())
++
++	run(t.Context(), setup(redirect.URL), transform.ActionReject)
++	require.Zero(t, redirected.Calls())
++}

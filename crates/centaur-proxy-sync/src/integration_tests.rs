@@ -77,6 +77,7 @@ impl Fixture {
         let (private, public) = testing::pair();
         let turn_signer = TurnTokenSigner::from_pem(private.as_bytes()).unwrap();
         let state = AppState {
+            github: None,
             ssh_targets: vec![],
             pool: pool.clone(),
             encryption: Arc::new(ActiveRecordEncryption::new(PRIMARY_KEY, SALT)),
@@ -2028,4 +2029,48 @@ async fn owner_only_requires_the_owners_verified_slack_team_and_active_account()
     sqlx::query("INSERT INTO user_identities (user_id, provider, subject, team_id, created_at, updated_at) VALUES ($1, 'slack', $2, 'T000000002', now(), now())")
         .bind(f.admin).bind(format!("W{}", f.unique.to_uppercase())).execute(&f.pool).await.unwrap();
     assert!(secret_hosts(&f.sync(&token).await).is_empty());
+}
+
+#[tokio::test]
+async fn only_an_assigned_zulip_topic_proxy_receives_the_github_broker_credential() {
+    let Some(mut f) = Fixture::with_jwt(true).await else {
+        return;
+    };
+    f.state.github =
+        crate::github::Broker::configured(Some("example-org"), Some("http://api.internal"))
+            .unwrap();
+    let principal = f.principal("github-topic").await;
+    let token = f.proxy(Some(principal), None, json!({})).await;
+    assert_eq!(f.sync(&token).await["transforms"], json!([]));
+    f.update(
+        "UPDATE principals SET kind='zulip_channel', sync_config_cache_version=sync_config_cache_version+1 WHERE id=$1",
+        principal,
+    )
+    .await;
+    let config = f.sync(&token).await;
+    let egress = config["transforms"][0]["config"]["tokens"][0]["client_secret"]["value"]
+        .as_str()
+        .unwrap();
+    let sandbox = config["secrets"][0]["source"]["value"].as_str().unwrap();
+    let key = jsonwebtoken::DecodingKey::from_secret(JWT_SECRET.as_bytes());
+    let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
+    validation.set_issuer(&[crate::tokens::SANDBOX_TOKEN_ISSUER]);
+    validation.set_audience(&["centaur-github-egress"]);
+    let claims = jsonwebtoken::decode::<Value>(egress, &key, &validation)
+        .unwrap()
+        .claims;
+    let ordinary = decode_sandbox_token(&config["secrets"][0]);
+    for field in ["sub", "proxy_id", "sandbox_id"] {
+        assert_eq!(claims[field], ordinary[field]);
+    }
+    assert!(jsonwebtoken::decode::<Value>(sandbox, &key, &validation).is_err());
+    validation.set_audience(&[crate::tokens::SANDBOX_TOKEN_AUDIENCE]);
+    assert!(jsonwebtoken::decode::<Value>(egress, &key, &validation).is_err());
+
+    let tenant = f.turn_token(principal, None, now());
+    let (status, config) = f
+        .codemode(Some(CODEMODE_SYNC_TOKEN), Some(&tenant), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(config["transforms"], json!([]));
 }

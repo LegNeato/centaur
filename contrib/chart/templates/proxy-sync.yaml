@@ -104,6 +104,10 @@ spec:
             - name: CENTAUR_API_SERVER_PROXY_HOSTS
               value: {{ join "," $proxyHosts | quote }}
 {{- if .Values.apiRs.enabled }}
+{{- if .Values.apiRs.zulipGithubCliReads }}
+            - name: CENTAUR_ZULIP_GITHUB_ORG
+              value: {{ required "apiRs.zulipGithubOrg is required for native GitHub reads" .Values.apiRs.zulipGithubOrg | quote }}
+{{- end }}
             - name: CENTAUR_API_URL
               value: {{ printf "http://%s:%v" $apiRsName .Values.apiRs.port | quote }}
 {{- end }}
