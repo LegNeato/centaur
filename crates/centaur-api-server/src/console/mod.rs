@@ -347,6 +347,16 @@ mod tests {
             let response = send(&app, CONSOLE_HOST, method, path, &[]).await;
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         }
+        for (method, path) in [
+            (Method::GET, "/api/github/repos/acme/example"),
+            (Method::POST, "/api/zulip/messages"),
+            (Method::POST, "/api/zulip/files"),
+        ] {
+            let public = send(&app, CONSOLE_HOST, method.clone(), path, &[]).await;
+            assert_eq!(public.status(), StatusCode::NOT_FOUND, "{path}");
+            let internal = send(&app, INTERNAL_HOST, method, path, &[]).await;
+            assert_eq!(internal.status(), StatusCode::UNAUTHORIZED, "{path}");
+        }
         assert_eq!(
             send(&app, INTERNAL_HOST, Method::GET, "/metrics", &[])
                 .await
