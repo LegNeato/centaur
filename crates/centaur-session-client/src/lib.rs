@@ -81,6 +81,26 @@ impl SessionClient {
         Self::with_http_client(http, base_url)
     }
 
+    /// Check the server-controlled disclosure marker. A legacy or unavailable
+    /// server cannot authorize delivery on behalf of an unclassified session.
+    pub async fn github_accessed(&self, thread_key: &ThreadKey) -> Result<bool, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Context {
+            github_accessed: bool,
+        }
+        let response = self
+            .http
+            .get(self.session_url(thread_key, None))
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await?;
+        Ok(ensure_success(response)
+            .await?
+            .json::<Context>()
+            .await?
+            .github_accessed)
+    }
+
     /// Creates the session or returns the existing session.
     pub async fn create_session(
         &self,

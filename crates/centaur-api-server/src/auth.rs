@@ -53,6 +53,8 @@ pub(crate) enum Capability {
     /// The Zulip routes of the agent. The session of the sandbox scopes them
     /// to its own conversation.
     ZulipProxy,
+    /// Fetch repository data or file an issue or PR from an eligible Zulip channel.
+    GithubProxy,
     SlackExternalTeamsRead,
     SlackExternalTeamsWrite,
     // Console session API.
@@ -109,6 +111,7 @@ impl Capability {
             Self::WorkflowsActions => "workflows.actions",
             Self::SlackProxy => "slack.proxy",
             Self::ZulipProxy => "zulip.proxy",
+            Self::GithubProxy => "github.proxy",
             Self::SlackExternalTeamsRead => "slack_external_teams.read",
             Self::SlackExternalTeamsWrite => "slack_external_teams.write",
             Self::ConsoleRead => "console.read",
@@ -127,7 +130,7 @@ impl Capability {
     /// Parses a sandbox token capability name. Unknown names are ignored so a
     /// newer proxy-sync can add one without breaking an older api-rs.
     pub(crate) fn from_str(name: &str) -> Option<Self> {
-        const ALL: [Capability; 22] = [
+        const ALL: [Capability; 23] = [
             Capability::SessionsRead,
             Capability::SessionsWrite,
             Capability::SessionsSandboxRelease,
@@ -138,6 +141,7 @@ impl Capability {
             Capability::WorkflowsActions,
             Capability::SlackProxy,
             Capability::ZulipProxy,
+            Capability::GithubProxy,
             Capability::SlackExternalTeamsRead,
             Capability::SlackExternalTeamsWrite,
             Capability::ConsoleRead,
@@ -203,6 +207,7 @@ impl Capability {
             | Self::WorkflowsActions
             | Self::SlackProxy
             | Self::ZulipProxy
+            | Self::GithubProxy
             | Self::SlackExternalTeamsRead
             | Self::SlackExternalTeamsWrite => Surface::ApiRs,
         }

@@ -4,6 +4,7 @@ mod auth;
 mod console;
 mod console_session;
 mod error;
+mod github_proxy;
 mod mcp;
 mod routes;
 mod scheduled_tasks;

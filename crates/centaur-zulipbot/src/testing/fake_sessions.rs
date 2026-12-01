@@ -29,6 +29,7 @@ pub struct FakeSessions {
 
 #[derive(Default)]
 struct State {
+    github_accessed: bool,
     created: Vec<(ThreadKey, CreateSessionRequest)>,
     appended: Vec<(ThreadKey, AppendMessagesRequest)>,
     executed: Vec<(ThreadKey, ExecuteSessionRequest)>,
@@ -63,6 +64,11 @@ pub fn default_answer(execution_id: &str) -> String {
 impl FakeSessions {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap()
+    }
+
+    pub fn with_github_access(self) -> Self {
+        self.state().github_accessed = true;
+        self
     }
 
     /// Reports `outcome` for the next append. Appends without a scripted
@@ -171,6 +177,10 @@ pub fn steering(status: SteeringStatus, execution_id: Option<&str>) -> Option<St
 }
 
 impl Sessions for FakeSessions {
+    async fn github_accessed(&self, _thread_key: &ThreadKey) -> Result<bool, ClientError> {
+        Ok(self.state().github_accessed)
+    }
+
     async fn create_session(
         &self,
         thread_key: &ThreadKey,

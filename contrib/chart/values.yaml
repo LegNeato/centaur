@@ -707,6 +707,10 @@ companyContext:
 # sandboxes (via the agents.x-k8s.io Sandbox CRD), and the per-sandbox
 # iron-proxy/firewall.
 apiRs:
+  # Enable the channel-bound GitHub API gateway by setting both the organization
+  # and a rotating Secret containing only the installation token (GITHUB_TOKEN).
+  zulipGithubOrg: ""
+  zulipGithubTokenSecret: ""
   enabled: true
   replicaCount: 1
   # Node steering for api-rs pods. Use tolerations with a matching nodeSelector

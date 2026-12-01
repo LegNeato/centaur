@@ -32,6 +32,11 @@ pub struct OpenedSession {
 }
 
 pub trait Sessions: Send + Sync + 'static {
+    fn github_accessed(
+        &self,
+        thread_key: &ThreadKey,
+    ) -> impl Future<Output = Result<bool, ClientError>> + Send;
+
     /// Creates the session or reuses the existing one.
     fn create_session(
         &self,
@@ -70,6 +75,10 @@ pub trait Sessions: Send + Sync + 'static {
 }
 
 impl Sessions for SessionClient {
+    async fn github_accessed(&self, thread_key: &ThreadKey) -> Result<bool, ClientError> {
+        SessionClient::github_accessed(self, thread_key).await
+    }
+
     async fn create_session(
         &self,
         thread_key: &ThreadKey,
