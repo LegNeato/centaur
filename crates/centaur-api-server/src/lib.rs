@@ -4,6 +4,7 @@ mod auth;
 mod console;
 mod console_session;
 mod error;
+mod github_proxy;
 mod mcp;
 mod routes;
 mod scheduled_tasks;
@@ -12,7 +13,6 @@ mod slack_proxy;
 mod tool_discovery;
 pub mod types;
 mod upload;
-mod github_proxy;
 mod zulip_proxy;
 
 pub use auth::{ApiAuthConfig, ApiAuthConfigError};

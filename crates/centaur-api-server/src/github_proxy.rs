@@ -298,6 +298,60 @@ fn creation_body(path: &str, data: &[u8]) -> Result<Value, ApiError> {
 mod tests {
     use super::*;
     #[test]
+    fn reads_use_the_fixed_github_origin_and_organization() {
+        for path in [
+            "/repos/vectorware-inc/monorepo",
+            "/repos/vectorware-inc/monorepo/contents/src/file.rs?ref=main",
+            "/repos/vectorware-inc/monorepo/actions/runs?per_page=5",
+            "/orgs/vectorware-inc/repos",
+        ] {
+            let uri = format!("/api/github{path}").parse().unwrap();
+            let url = target("vectorware-inc", &Method::GET, &uri).unwrap();
+            assert_eq!(url.as_str(), format!("https://api.github.com{path}"));
+        }
+        let uri = "/api/github/search/issues?q=is%3Aopen".parse().unwrap();
+        let url = target("vectorware-inc", &Method::GET, &uri).unwrap();
+        assert_eq!(
+            url.query_pairs().next().unwrap().1,
+            "is:open org:vectorware-inc"
+        );
+        for path in [
+            "/repos/outside/repo",
+            "/repos/vectorware-inc/repo/%2e%2e/secrets",
+            "/repos/vectorware-inc/repo/..%252f..",
+            "/orgs/other/repos",
+            "/search/issues?q=a&q=b",
+            "/search/issues?page=1",
+        ] {
+            let uri = format!("/api/github{path}").parse().unwrap();
+            assert!(
+                target("vectorware-inc", &Method::GET, &uri).is_err(),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn filing_preserves_issue_text_and_the_existing_head_branch() {
+        let issue = serde_json::json!({"title": "title", "body": "description"});
+        let body = serde_json::to_vec(&issue).unwrap();
+        assert_eq!(
+            creation_body("/repos/owner/repo/issues", &body).unwrap(),
+            issue
+        );
+        let pull = br#"{"title":"t","head":"contributor:existing","base":"main","draft":true}"#;
+        let payload = creation_body("/repos/owner/repo/pulls", pull).unwrap();
+        assert_eq!(payload["head"], "contributor:existing");
+        assert_eq!(payload["maintainer_can_modify"], false);
+        for body in [
+            br#"{"title":"missing branches"}"#.as_slice(),
+            br#"{"title":"t","head":"existing","base":"main","maintainer_can_modify":true}"#,
+        ] {
+            assert!(creation_body("/repos/owner/repo/pulls", body).is_err());
+        }
+    }
+
+    #[test]
     fn restricts_writes_to_filing_against_organization_repositories() {
         for route in ["issues", "pulls"] {
             let u = format!("/api/github/repos/VectorWare-inc/repo/{route}")
