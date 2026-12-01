@@ -382,6 +382,13 @@ pub fn build_router_with_app_state(state: AppState) -> Router {
             .merge(crate::console::router(state.clone()))
             .fallback(crate::console::fallback);
     }
+    if std::env::var("CENTAUR_ZULIP_GITHUB_CLI_READS").as_deref() == Ok("true") {
+        app = app.route(
+            "/internal/github/installation-token",
+            post(crate::github_proxy::egress::exchange)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
+        );
+    }
     if mcp_enabled() {
         app = app
             .route("/mcp", post(mcp_post).get(mcp_get))

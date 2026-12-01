@@ -2,6 +2,7 @@ mod cache;
 mod codemode;
 mod config;
 mod database;
+mod github;
 #[cfg(test)]
 mod integration_tests;
 mod models;
@@ -154,6 +155,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         api_hosts.push(console_host);
     }
     let state = AppState {
+        github: github::Broker::configured(
+            env::var("CENTAUR_ZULIP_GITHUB_ORG").ok().as_deref(),
+            env::var("CENTAUR_API_URL").ok().as_deref(),
+        )?,
         ssh_targets: ssh::target_policies(env::var("CENTAUR_SSH_TARGETS").ok().as_deref())?,
         pool,
         encryption: Arc::new(ActiveRecordEncryption::new(&primary_key, &salt)),

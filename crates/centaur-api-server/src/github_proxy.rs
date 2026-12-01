@@ -2,6 +2,8 @@
 //!
 //! The sandbox receives GitHub responses. Only api-rs opens the rotating token
 //! volume. A request is bound to the live sandbox, its topic, and its principal.
+pub(crate) mod egress;
+
 use std::{sync::OnceLock, time::Duration};
 
 use axum::{

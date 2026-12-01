@@ -708,9 +708,12 @@ companyContext:
 # iron-proxy/firewall.
 apiRs:
   # Enable the channel-bound GitHub API gateway by setting both the organization
-  # and a rotating Secret containing only the installation token (GITHUB_TOKEN).
+  # and a rotating Secret containing the installation token (GITHUB_TOKEN).
   zulipGithubOrg: ""
   zulipGithubTokenSecret: ""
+  # Enable native gh and Git reads after the same Secret also supplies the
+  # separately downscoped GITHUB_READ_TOKEN.
+  zulipGithubCliReads: false
   enabled: true
   replicaCount: 1
   # Node steering for api-rs pods. Use tolerations with a matching nodeSelector

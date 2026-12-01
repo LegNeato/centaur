@@ -222,6 +222,10 @@ spec:
                   key: {{ printf "%sZULIP_API_KEY" .Values.secretManager.envPrefix }}
 {{- end }}
 {{- if .Values.apiRs.zulipGithubTokenSecret }}
+{{- if .Values.apiRs.zulipGithubCliReads }}
+            - name: CENTAUR_ZULIP_GITHUB_CLI_READS
+              value: "true"
+{{- end }}
             - name: CENTAUR_ZULIP_GITHUB_ORG
               value: {{ required "apiRs.zulipGithubOrg must accompany the token Secret" .Values.apiRs.zulipGithubOrg | quote }}
 {{- end }}
@@ -826,6 +830,10 @@ spec:
             items:
               - key: GITHUB_TOKEN
                 path: token
+{{- if .Values.apiRs.zulipGithubCliReads }}
+              - key: GITHUB_READ_TOKEN
+                path: read-token
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if $useOverlayRepoCache }}
