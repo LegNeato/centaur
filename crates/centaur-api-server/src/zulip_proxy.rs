@@ -1,10 +1,12 @@
 //! The Zulip routes of the agent.
 //!
-//! A sandbox posts a message or a file to the Zulip conversation of its own
+//! A sandbox reads history and posts messages and files in the Zulip conversation of its own
 //! session. The route finds that session from the sandbox ID of the sandbox
 //! token. The request cannot name another conversation. api-rs posts with the
 //! account of the Zulip bot. `ZULIP_SITE`, `ZULIP_EMAIL`, and `ZULIP_API_KEY`
 //! configure it.
+
+mod history;
 
 use std::sync::OnceLock;
 
@@ -43,7 +45,10 @@ const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 
 pub(crate) fn zulip_proxy_router() -> Router<AppState> {
     Router::new()
-        .route("/api/zulip/messages", post(post_message))
+        .route(
+            "/api/zulip/messages",
+            post(post_message).get(history::read_messages),
+        )
         .route("/api/zulip/files", post(post_file))
 }
 
@@ -171,6 +176,69 @@ async fn session_recipient(
         }
     }
     Ok(recipient(&destination))
+}
+
+/// Resolve the durable topic or DM of a uniquely bound live sandbox. All topics
+/// in a channel share its principal, so the principal alone cannot select one.
+pub(crate) async fn bound_conversation(
+    state: &AppState,
+    context: &SandboxContext,
+) -> Result<(ThreadKey, ZulipDestination), ApiError> {
+    let denied = || {
+        ApiError::Forbidden("a live sandbox bound to one Zulip conversation is required".to_owned())
+    };
+    let principal_id = context
+        .proxy
+        .as_ref()
+        .and_then(|proxy| proxy.principal_id)
+        .ok_or_else(denied)?;
+    let runtime = state.runtime()?;
+    let keys = runtime
+        .thread_keys_for_sandbox(&context.claims.sandbox_id)
+        .await?;
+    let (key, destination) = unique_conversation(&keys).ok_or_else(denied)?;
+    let session = runtime.session(key).await?;
+    if session.sandbox_id.as_deref() != Some(context.claims.sandbox_id.as_str())
+        || session.iron_control_principal.as_deref() != Some(context.claims.sub.as_str())
+    {
+        return Err(denied());
+    }
+    let principal = centaur_console_db::find_principal(&state.console_session_db()?, principal_id)
+        .await?
+        .ok_or_else(denied)?;
+    if !matches_zulip_principal(
+        key,
+        &principal.kind,
+        principal.foreign_id.as_deref(),
+        &principal.labels,
+    ) {
+        return Err(denied());
+    }
+    Ok((key.clone(), destination))
+}
+
+fn unique_conversation(keys: &[ThreadKey]) -> Option<(&ThreadKey, ZulipDestination)> {
+    let [key] = keys else { return None };
+    let ChatDestination::Zulip(destination) = key.chat_destination()? else {
+        return None;
+    };
+    Some((key, destination))
+}
+
+fn matches_zulip_principal(
+    key: &ThreadKey,
+    kind: &str,
+    foreign_id: Option<&str>,
+    labels: &serde_json::Value,
+) -> bool {
+    centaur_iron_control::derive_principal(key.as_str(), None, None).is_ok_and(|expected| {
+        expected.kind.as_deref() == Some(kind)
+            && foreign_id == Some(expected.foreign_id.as_str())
+            && expected
+                .labels
+                .iter()
+                .all(|(name, value)| labels[name].as_str() == Some(value.as_str()))
+    })
 }
 
 /// Returns the one Zulip conversation among the thread keys of a sandbox.

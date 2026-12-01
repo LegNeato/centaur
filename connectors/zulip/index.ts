@@ -10,6 +10,32 @@ type Posted = {
   upload?: string;
 };
 
+/** A message in this session's Zulip conversation, with its original Markdown. */
+export interface ConversationMessage {
+  id: number;
+  sender_id: number;
+  sender_full_name: string;
+  /** Unix timestamp in seconds. */
+  timestamp: number;
+  content: string;
+}
+
+/**
+ * Read recent messages in this session's Zulip topic or direct conversation, oldest first.
+ * The default page size is 20 messages. Set limit to any integer from 1 to 100.
+ * To read an older page, pass the first returned message's id as before_message_id.
+ * An empty page means there are no earlier messages.
+ */
+export async function read_messages(
+  args: { before_message_id?: number; limit?: number },
+  ctx: Ctx,
+): Promise<{ messages: ConversationMessage[] }> {
+  const res = await ctx.fetch(`${centaurBase(ctx)}/api/zulip/messages${query(args)}`, {
+    headers: centaurHeaders(ctx),
+  });
+  return readJson(res, "Centaur API /api/zulip/messages");
+}
+
 /**
  * Post a Markdown message to the Zulip conversation of this session. Centaur posts the final
  * answer itself. Use this function only for a message before the answer, and only when asked.

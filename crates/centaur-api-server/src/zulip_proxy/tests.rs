@@ -60,6 +60,79 @@ mod destination {
         ));
     }
 
+    #[tokio::test]
+    async fn tool_host_and_unassigned_proxies_cannot_read_any_session() {
+        let state = crate::AppState::unready(crate::auth::ApiAuthConfig::testing("test-secret"));
+        for proxy in [
+            None,
+            Some(centaur_console_db::ConsoleProxy {
+                id: 1,
+                name: "test-sandbox".to_owned(),
+                principal_id: None,
+            }),
+        ] {
+            let context = crate::console::sandbox::SandboxContext {
+                proxy,
+                claims: serde_json::from_value(serde_json::json!({
+                    "sandbox_id": "test-sandbox", "sub": "test-principal", "capabilities": ["zulip.proxy"]
+                })).unwrap()
+            };
+            assert!(matches!(
+                crate::zulip_proxy::bound_conversation(&state, &context).await,
+                Err(ApiError::Forbidden(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn private_reads_require_one_thread_and_its_own_conversation_principal() {
+        for candidates in [
+            vec![],
+            vec!["slack:C123:1.2"],
+            vec!["zulip:channel:3:else", "slack:C123:1.2"],
+            vec!["zulip:channel:3:first", "zulip:channel:3:second"],
+        ] {
+            assert!(crate::zulip_proxy::unique_conversation(&keys(&candidates)).is_none());
+        }
+        for (thread, kind, foreign_id, labels) in [
+            (
+                "zulip:channel:42:deploys",
+                "zulip_channel",
+                "zulip-channel-42",
+                serde_json::json!({"zulip_channel_id":"42"}),
+            ),
+            (
+                "zulip:dm:7",
+                "zulip_user",
+                "zulip-user-7",
+                serde_json::json!({"zulip_user_id":"7"}),
+            ),
+            (
+                "zulip:dm:7,9",
+                "zulip_group_dm",
+                "zulip-dm-7-9",
+                serde_json::json!({"zulip_user_ids":"7,9"}),
+            ),
+        ] {
+            let owned = keys(&[thread]);
+            let (key, destination) = crate::zulip_proxy::unique_conversation(&owned).unwrap();
+            assert_eq!(
+                key.chat_destination().unwrap(),
+                centaur_session_core::destination::ChatDestination::Zulip(destination)
+            );
+            let matches = crate::zulip_proxy::matches_zulip_principal;
+            assert!(matches(key, kind, Some(foreign_id), &labels));
+            assert!(!matches(key, "unrelated", Some(foreign_id), &labels));
+            assert!(!matches(key, kind, Some("zulip-user-999"), &labels));
+            assert!(!matches(
+                key,
+                kind,
+                Some(foreign_id),
+                &serde_json::json!({"zulip_user_ids":"7,80"})
+            ));
+        }
+    }
+
     #[test]
     fn a_topic_and_a_direct_conversation_become_recipients() {
         assert_eq!(

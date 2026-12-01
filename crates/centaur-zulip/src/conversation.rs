@@ -13,6 +13,21 @@ pub enum Recipient {
     Direct { user_ids: Vec<UserId> },
 }
 
+impl Recipient {
+    /// Returns the Zulip narrow that selects the messages of the conversation.
+    pub(super) fn narrow(&self) -> Value {
+        match self {
+            Self::Topic { channel_id, topic } => json!([
+                {"operator": "channel", "operand": channel_id},
+                {"operator": "topic", "operand": topic},
+            ]),
+            Self::Direct { user_ids } => json!([
+                {"operator": "dm", "operand": user_ids},
+            ]),
+        }
+    }
+}
+
 /// A conversation that the bot takes part in. A conversation is a topic in a
 /// channel or a direct-message conversation. The bot reads its history and
 /// posts its answers there.
@@ -106,21 +121,6 @@ impl Conversation {
         };
         participants.iter().map(|participant| participant.id)
     }
-
-    /// Returns the Zulip narrow that selects the messages of the conversation.
-    pub(super) fn narrow(&self) -> Value {
-        match self {
-            Self::Topic {
-                channel_id, topic, ..
-            } => json!([
-                {"operator": "channel", "operand": channel_id},
-                {"operator": "topic", "operand": topic},
-            ]),
-            Self::Direct { .. } => json!([
-                {"operator": "dm", "operand": self.participant_ids().collect::<Vec<_>>()},
-            ]),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -169,7 +169,7 @@ mod tests {
         assert!(!conversation.is_one_to_one());
         assert_eq!(conversation.display_name(), "Ada, Grace");
         assert_eq!(
-            conversation.narrow(),
+            conversation.recipient().narrow(),
             json!([{"operator": "dm", "operand": [7, 9]}])
         );
     }
@@ -196,7 +196,7 @@ mod tests {
         assert!(!conversation.is_one_to_one());
         assert_eq!(conversation.display_name(), "engineering");
         assert_eq!(
-            conversation.narrow(),
+            conversation.recipient().narrow(),
             json!([
                 {"operator": "channel", "operand": 42},
                 {"operator": "topic", "operand": "Deploys"},
