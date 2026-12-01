@@ -435,6 +435,70 @@ async fn principal_row(pool: &PgPool, foreign_id: &str) -> Option<(String, Optio
 }
 
 #[tokio::test]
+async fn zulip_sessions_register_and_reuse_each_conversation_principal() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let registrar = SessionRegistrar::new(IronControlClient::new(pool.clone()));
+    let id = u64::from_str_radix(&unique()[..12], 16).unwrap() + 1;
+    let other = id + 1;
+    for (thread, next_thread, foreign_id, expected_kind) in [
+        (
+            format!("zulip:channel:{id}:first"),
+            format!("zulip:channel:{id}:second"),
+            format!("zulip-channel-{id}"),
+            "zulip_channel",
+        ),
+        (
+            format!("zulip:dm:{id}"),
+            format!("zulip:dm:{id}"),
+            format!("zulip-user-{id}"),
+            "zulip_user",
+        ),
+        (
+            format!("zulip:dm:{id},{other}"),
+            format!("zulip:dm:{id},{other}"),
+            format!("zulip-dm-{id}-{other}"),
+            "zulip_group_dm",
+        ),
+    ] {
+        let first = registrar.register_session(&thread, None).await.unwrap();
+        let next = registrar
+            .register_session(&next_thread, None)
+            .await
+            .unwrap();
+        assert_eq!(next.id, first.id);
+        assert_eq!(first.foreign_id.as_deref(), Some(foreign_id.as_str()));
+        let kind: String = sqlx::query_scalar("SELECT kind FROM principals WHERE foreign_id = $1")
+            .bind(foreign_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kind, expected_kind);
+    }
+}
+
+#[tokio::test]
+async fn an_unrecognized_zulip_principal_kind_is_rejected() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let client = IronControlClient::new(pool.clone());
+    let mut input = centaur_iron_control::derive_principal("zulip:channel:42:first", None, None)
+        .unwrap()
+        .to_principal_input();
+    input.foreign_id = format!("invalid-zulip-{}", unique());
+    input.kind = Some("zulip_unrecognized".to_owned());
+    let error = client.upsert_principal(&input).await.unwrap_err();
+    assert!(matches!(
+        error,
+        IronControlError::InProcess { operation: "upsert principal", message }
+            if message.contains("kind: is not included in the list")
+    ));
+    assert!(principal_row(&pool, &input.foreign_id).await.is_none());
+}
+
+#[tokio::test]
 async fn preapproved_session_rejects_a_missing_principal_without_writing() {
     let Some(pool) = test_pool().await else {
         return;
