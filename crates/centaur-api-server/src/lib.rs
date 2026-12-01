@@ -12,6 +12,7 @@ mod slack_proxy;
 mod tool_discovery;
 pub mod types;
 mod upload;
+mod github_proxy;
 mod zulip_proxy;
 
 pub use auth::{ApiAuthConfig, ApiAuthConfigError};

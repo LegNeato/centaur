@@ -1452,6 +1452,9 @@ impl SandboxArgs {
 
     fn codex_app_server_env_template(&self) -> Result<Vec<(String, String)>, ServerError> {
         let mut envs = vec![("CENTAUR_API_URL".to_owned(), self.centaur_api_url())];
+        if env::var_os("CENTAUR_ZULIP_GITHUB_ORG").is_some() {
+            envs.push(("CENTAUR_ZULIP_GITHUB_GATEWAY".into(), "1".into()));
+        }
 
         // Single source of truth: propagate this control plane's harness auth
         // modes into the sandbox so the agent's auth.json matches the

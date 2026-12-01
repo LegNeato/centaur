@@ -188,6 +188,11 @@ async fn sandbox_secret(
         capabilities.push("workflows.write");
     }
     capabilities.extend(SANDBOX_API_CAPABILITIES);
+    // The gateway verifies the live sandbox's session and channel audience.
+    // A shared executor token carries only a principal, without a sandbox binding.
+    if token.binding.is_none() && proxy.principal_field("kind").as_str() == Some("zulip_channel") {
+        capabilities.push("github.proxy");
+    }
     if proxy.console_delegate() {
         capabilities.push("console.delegate");
     }

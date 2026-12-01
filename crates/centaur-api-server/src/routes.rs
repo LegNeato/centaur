@@ -335,6 +335,7 @@ pub fn build_router_with_app_state(state: AppState) -> Router {
         )
         .merge_guarded(slack_proxy_router(), Capability::SlackProxy)
         .merge_guarded(zulip_proxy_router(), Capability::ZulipProxy)
+        .merge_guarded(crate::github_proxy::router(), Capability::GithubProxy)
         .methods(
             "/api/workflows/schedules",
             get(list_workflow_schedules),

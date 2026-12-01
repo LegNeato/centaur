@@ -1,6 +1,7 @@
 import type { Ctx } from "../centaur";
 import type { Params } from "../_lib/http";
 import { query } from "../_lib/http";
+import { centaurBase, centaurHeaders } from "../_lib/centaur_api";
 
 // GitHub REST API (api.github.com). Covers the gh CLI's remote commands (search,
 // pr, issue, run, release, api) and leaves out everything that needs a local
@@ -30,6 +31,7 @@ export interface GitHubLabel {
 }
 
 function base(ctx: Ctx): string {
+  if (ctx.env.CENTAUR_ZULIP_GITHUB_GATEWAY === "1") return centaurBase(ctx) + "/api/github";
   return (ctx.env.GITHUB_API_URL || DEFAULT_BASE).replace(/\/+$/, "");
 }
 
@@ -41,6 +43,7 @@ function headers(ctx: Ctx, accept: string | undefined): Record<string, string> {
     "user-agent": "centaur-codemode",
   };
   // The placeholder (or, locally, a real token); iron-proxy replaces it on the wire.
+  if (ctx.env.CENTAUR_ZULIP_GITHUB_GATEWAY === "1") return { ...centaurHeaders(ctx), ...value };
   if (ctx.env.GITHUB_TOKEN) value.authorization = `Bearer ${ctx.env.GITHUB_TOKEN}`;
   return value;
 }
