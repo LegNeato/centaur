@@ -841,3 +841,98 @@ mod errors {
         );
     }
 }
+
+#[tokio::test]
+async fn repository_access_tracks_the_current_channel_and_audience() {
+    let path = "/chat/api/v1/streams/42";
+    let named = json!({"id": 17, "name": "role:nobody", "is_system_group": true});
+    let channel = json!({"stream_id":42,"name":"renamed","invite_only":false,"is_archived":false,"is_web_public":false,"can_subscribe_group":17});
+    let member = json!({"user_id":7,"role":400,"is_guest":false,"is_active":true});
+    let (server, client) = FakeServer::start([
+        (Method::GET, path, StatusCode::OK, json!({"stream":channel})),
+        (
+            Method::GET,
+            "/chat/api/v1/user_groups",
+            StatusCode::OK,
+            json!({"user_groups":[named]}),
+        ),
+        (
+            Method::GET,
+            "/chat/api/v1/users",
+            StatusCode::OK,
+            json!({"members":[member]}),
+        ),
+        (
+            Method::GET,
+            "/chat/api/v1/streams/42/members",
+            StatusCode::OK,
+            json!({"subscribers":[7]}),
+        ),
+    ])
+    .await;
+    let change = |url: &str, body: Value| {
+        server
+            .replies
+            .lock()
+            .unwrap()
+            .insert((Method::GET, url.to_string()), (StatusCode::OK, body));
+    };
+    assert!(client.internal_github_channel(42.into()).await.unwrap());
+    for (field, value) in [
+        ("stream_id", json!(43)),
+        ("is_archived", json!(true)),
+        ("is_web_public", json!(true)),
+        ("invite_only", json!(true)),
+        ("can_subscribe_group", json!(99)),
+        (
+            "can_subscribe_group",
+            json!({"direct_members":[7],"direct_subgroups":[]}),
+        ),
+        (
+            "can_subscribe_group",
+            json!({"direct_members":[],"direct_subgroups":[99]}),
+        ),
+    ] {
+        let mut denied = channel.clone();
+        denied[field] = value;
+        change(path, json!({"stream":denied}));
+        assert!(
+            !client.internal_github_channel(42.into()).await.unwrap(),
+            "{field}"
+        );
+    }
+    change(path, json!({"stream":channel}));
+    for (field, value) in [
+        ("role", json!(600)),
+        ("role", json!(999)),
+        ("is_guest", json!(true)),
+        ("is_active", json!(false)),
+    ] {
+        let mut denied = member.clone();
+        denied[field] = value;
+        change("/chat/api/v1/users", json!({"members":[denied]}));
+        assert!(!client.internal_github_channel(42.into()).await.unwrap());
+    }
+    change(
+        "/chat/api/v1/users",
+        json!({"members":[{"user_id":7,"is_active":true,"is_guest":false}]}),
+    );
+    assert!(client.internal_github_channel(42.into()).await.is_err());
+    change("/chat/api/v1/users", json!({"members":[member]}));
+    change(
+        "/chat/api/v1/streams/42/members",
+        json!({"subscribers":[7,8]}),
+    );
+    assert!(!client.internal_github_channel(42.into()).await.unwrap());
+    change(
+        "/chat/api/v1/streams/42/members",
+        json!({"subscribers":[7]}),
+    );
+    change(
+        "/chat/api/v1/user_groups",
+        json!({"user_groups":[{"id":17,"name":"role:nobody","is_system_group":false}]}),
+    );
+    assert!(!client.internal_github_channel(42.into()).await.unwrap());
+    change(path, json!({"stream":{ "can_subscribe_group":{} }}));
+    assert!(client.internal_github_channel(42.into()).await.is_err());
+}

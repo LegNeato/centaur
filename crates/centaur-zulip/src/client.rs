@@ -1,3 +1,5 @@
+mod audience;
+
 use std::{fmt, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -255,6 +257,10 @@ fn parse_each<T: DeserializeOwned>(values: Vec<Value>, what: &'static str) -> Ve
 }
 
 impl ZulipApi for ZulipClient {
+    async fn internal_github_channel(&self, channel_id: ChannelId) -> Result<bool, ZulipError> {
+        ZulipClient::internal_github_channel(self, channel_id).await
+    }
+
     async fn own_user(&self) -> Result<User, ZulipError> {
         self.call(self.request(Method::GET, "users/me")).await
     }

@@ -49,6 +49,12 @@ pub trait ZulipApi: Send + Sync + 'static {
 
     fn user(&self, user_id: UserId) -> impl Future<Output = Result<User, ZulipError>> + Send;
 
+    /// Verify this channel's current audience before disclosing repository data.
+    fn internal_github_channel(
+        &self,
+        channel_id: ChannelId,
+    ) -> impl Future<Output = Result<bool, ZulipError>> + Send;
+
     /// Registers an event queue for new messages.
     fn register_queue(&self) -> impl Future<Output = Result<Registration, ZulipError>> + Send;
 
