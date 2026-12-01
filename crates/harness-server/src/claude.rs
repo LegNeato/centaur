@@ -146,8 +146,12 @@ impl ClaudeEventNormalizer {
                 content,
             } => self.defer_assistant_message(stop_reason, content, &mut out),
             NormalizedEvent::ToolResults(results) => {
-                self.flush_pending(Some("tool_use".to_string()), &mut out);
-                out.push(NormalizedEvent::ToolResults(results));
+                // Claude Code also echoes plain text notifications as user input.
+                // Only a real tool result settles pending text as commentary.
+                if !results.is_empty() {
+                    self.flush_pending(Some("tool_use".to_string()), &mut out);
+                    out.push(NormalizedEvent::ToolResults(results));
+                }
             }
             NormalizedEvent::Result { error: None } if self.holding_turn() => {
                 self.flush_pending(Some("tool_use".to_string()), &mut out);
@@ -859,6 +863,28 @@ mod tests {
             agent_texts(&events),
             vec![(Some("end_turn".to_string()), "hello".to_string())]
         );
+    }
+
+    #[test]
+    fn background_command_notification_preserves_the_pending_answer() {
+        let mut normalizer = ClaudeEventNormalizer::default();
+        normalize(
+            &mut normalizer,
+            json!({"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"Found the calls."}]}}),
+        );
+        let notice = ClaudeCodeHarness.parse_stdout_line(
+            r#"{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"Scan crate\" completed (exit code 0)</summary>\n</task-notification>"}}"#,
+        ).unwrap();
+        assert!(normalizer.normalize(notice).is_empty());
+        let events = normalize(
+            &mut normalizer,
+            json!({"type":"result","subtype":"success"}),
+        );
+        assert_eq!(
+            agent_texts(&events),
+            vec![(Some("end_turn".to_string()), "Found the calls.".to_string())]
+        );
+        assert!(events.iter().any(NormalizedEvent::is_terminal));
     }
 
     /// Replays the shape Claude Code 2.1 emits for a background subagent: the
