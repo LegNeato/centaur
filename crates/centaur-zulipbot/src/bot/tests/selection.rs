@@ -32,6 +32,50 @@ async fn a_harness_flag_restarts_a_session_on_another_harness_with_the_history()
 }
 
 #[tokio::test]
+async fn a_session_reopened_on_the_same_harness_replays_its_topic() {
+    let trigger = topic_message(10, ADA, "@**Centaur** continue the review", true);
+    let history = [
+        topic_message(2, ADA, "older than the window", false),
+        reacted(topic_message(3, ADA, "review the change", true), &["check"]),
+        topic_message(4, BOT, "the earlier review", false),
+        reacted(
+            topic_message(5, ADA, "retry the failing step", true),
+            &["cross_mark"],
+        ),
+        reacted(
+            topic_message(6, ADA, "an interrupted request", true),
+            &["eyes"],
+        ),
+        reacted(topic_message(7, ADA, "@**Centaur** stop", true), &["check"]),
+        direct_message(8, ADA, &[], "unrelated private message"),
+        trigger.clone(),
+    ];
+    let mut bot = bot(
+        FakeZulip::default().with_messages(history),
+        FakeSessions::default().with_existing_session(HarnessType::Codex),
+    );
+
+    bot.settings.context_messages = 5;
+    bot.handle(trigger).await;
+
+    let line = input_line(&bot);
+    let context = line["message"]["content"][0]["text"].as_str().unwrap();
+    assert!(context.contains("review the change"));
+    assert!(context.contains("You, in an earlier answer:\n   the earlier review"));
+    assert!(context.contains("retry the failing step"));
+    assert!(context.contains("an interrupted request"));
+    assert!(!context.contains("@**Centaur** stop"));
+    assert!(!context.contains("continue the review"));
+    assert!(!context.contains("older than the window"));
+    assert!(!context.contains("unrelated private message"));
+    assert_eq!(
+        line["message"]["content"][1]["text"],
+        "@**Centaur** continue the review"
+    );
+    assert_eq!(bot.sessions.executed().len(), 1);
+}
+
+#[tokio::test]
 async fn without_a_flag_the_session_keeps_its_harness() {
     let trigger = mention(10);
     let bot = bot(

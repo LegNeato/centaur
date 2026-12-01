@@ -349,6 +349,7 @@ mod tests {
         }
         for (method, path) in [
             (Method::GET, "/api/github/repos/acme/example"),
+            (Method::GET, "/api/zulip/messages"),
             (Method::POST, "/api/zulip/messages"),
             (Method::POST, "/api/zulip/files"),
         ] {

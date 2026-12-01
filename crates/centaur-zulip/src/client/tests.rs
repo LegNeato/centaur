@@ -387,6 +387,78 @@ async fn history_before_a_message_narrows_to_its_conversation() {
 }
 
 #[tokio::test]
+async fn on_demand_pages_send_only_the_selected_conversation_narrow() {
+    let (server, client) = FakeServer::start([(
+        Method::GET,
+        "/chat/api/v1/messages",
+        StatusCode::OK,
+        success(json!({"messages": []})),
+    )])
+    .await;
+    for (recipient, before, narrow) in [
+        (
+            Recipient::Topic {
+                channel_id: ChannelId(42),
+                topic: String::new(),
+            },
+            None,
+            json!([
+                {"operator": "channel", "operand": 42}, {"operator":"topic","operand":""}
+            ]),
+        ),
+        (
+            topic().recipient(),
+            None,
+            json!([
+                {"operator": "channel", "operand": 42},
+                {"operator": "topic", "operand": "Deploys"},
+            ]),
+        ),
+        (
+            Recipient::Direct {
+                user_ids: vec![UserId(7)],
+            },
+            None,
+            json!([{"operator": "dm", "operand": [7]}]),
+        ),
+        (
+            Recipient::Direct {
+                user_ids: vec![UserId(7), UserId(9)],
+            },
+            Some(MessageId(73)),
+            json!([{"operator": "dm", "operand": [7, 9]}]),
+        ),
+    ] {
+        client
+            .conversation_messages(&recipient, before, 24)
+            .await
+            .unwrap();
+        let request = server.requests().pop().unwrap();
+        let pairs = url::form_urlencoded::parse(request.query.as_bytes())
+            .into_owned()
+            .collect::<HashMap<_, _>>();
+        assert_eq!(
+            serde_json::from_str::<Value>(&pairs["narrow"]).unwrap(),
+            narrow
+        );
+        assert_eq!(
+            pairs["anchor"],
+            before
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "newest".into())
+        );
+        assert_eq!(
+            pairs.contains_key("allow_empty_topic_name"),
+            matches!(recipient, Recipient::Topic { topic, .. } if topic.is_empty())
+        );
+        assert_eq!(pairs["num_before"], "24");
+        assert_eq!(pairs["num_after"], "0");
+        assert_eq!(pairs["include_anchor"], before.is_none().to_string());
+        assert_eq!(pairs["apply_markdown"], "false");
+    }
+}
+
+#[tokio::test]
 async fn a_scan_page_starts_at_the_newest_message_or_before_a_given_one() {
     let (server, client) = FakeServer::start([(
         Method::GET,

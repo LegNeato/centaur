@@ -12,8 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use centaur_console_db::find_principal;
-use centaur_session_core::destination::{ChatDestination, ZulipDestination};
+use centaur_session_core::destination::ZulipDestination;
 use centaur_zulip::ChannelId;
 use serde_json::Value;
 use url::Url;
@@ -34,39 +33,11 @@ fn denied() -> ApiError {
 /// Resolve identity from the authenticated proxy binding, never from a channel
 /// or principal supplied in the request. A warm, unclaimed sandbox fails here.
 async fn authorize(state: &AppState, context: &SandboxContext) -> Result<(), ApiError> {
-    let runtime = state.runtime()?;
-    let Some(proxy) = context.proxy.as_ref() else {
+    let (key, destination) = crate::zulip_proxy::bound_conversation(state, context).await?;
+    let ZulipDestination::Topic(topic) = destination else {
         return Err(denied());
     };
-    let keys = runtime
-        .thread_keys_for_sandbox(&context.claims.sandbox_id)
-        .await?;
-    let [key] = keys.as_slice() else {
-        return Err(denied());
-    };
-    let Some(ChatDestination::Zulip(ZulipDestination::Topic(topic))) = key.chat_destination()
-    else {
-        return Err(denied());
-    };
-    let session = runtime.session(key).await?;
-    if session.iron_control_principal.as_deref() != Some(context.claims.sub.as_str())
-        || session.sandbox_id.as_deref() != Some(context.claims.sandbox_id.as_str())
-    {
-        return Err(denied());
-    }
-    let principal = find_principal(
-        &state.console_session_db()?,
-        proxy.principal_id.ok_or_else(denied)?,
-    )
-    .await?
-    .ok_or_else(denied)?;
     let channel = topic.channel_id();
-    if principal.kind != "zulip_channel"
-        || principal.foreign_id.as_deref() != Some(&format!("zulip-channel-{channel}"))
-        || principal.labels["zulip_channel_id"].as_str() != Some(&channel.to_string())
-    {
-        return Err(denied());
-    }
     let eligible = crate::zulip_proxy::client()?
         .internal_github_channel(ChannelId(channel))
         .await
@@ -74,7 +45,7 @@ async fn authorize(state: &AppState, context: &SandboxContext) -> Result<(), Api
     if !eligible {
         return Err(denied());
     }
-    runtime.mark_github_accessed(key).await?;
+    state.runtime()?.mark_github_accessed(&key).await?;
     Ok(())
 }
 

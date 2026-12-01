@@ -1,5 +1,4 @@
-description = "Zulip: post messages and files to the conversation of this session"
+description = "Zulip: read history, post messages, and upload files in this session's conversation"
 
-# No declared secrets. api-rs posts as the Zulip bot through its /api/zulip/*
-# routes, with the sandbox token that iron-proxy injects. The routes post only
-# to the Zulip conversation of the session that holds the sandbox.
+# iron-proxy authenticates the sandbox to api-rs. The server selects the
+# conversation and holds the Zulip bot credentials.

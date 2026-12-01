@@ -32,16 +32,18 @@ The bot does these steps for each message that starts work:
 1. It subscribes to the channel of the message when it is not subscribed. A
    direct message skips this step.
 2. It reacts with 👀 (`eyes`).
-3. It reads the earlier messages of the conversation that came after the last
-   message it handled. `ZULIPBOT_CONTEXT_MESSAGES` limits the number.
-4. It downloads the files that these messages and the request link to.
-5. It creates or reuses the session. Then it appends the earlier messages and
-   the request with their files.
-6. It starts an execution. When an execution of the session is already
-   running, the request steers that execution instead. The bot then reacts
-   with ⏳ (`time_ticking`). The agent gets the steering message with the
-   name of its sender. The flags of a steering message do not apply. The
-   bot says so.
+3. It opens or reuses the session and checks that the conversation is admitted.
+4. It reads up to `ZULIPBOT_CONTEXT_MESSAGES` earlier messages in the same
+   topic or direct conversation. Every new execution gets this history in
+   chronological order, including the bot's earlier replies. The current
+   request follows in its own content block. Stop commands are omitted.
+5. It downloads uploads from the request and recent participant messages.
+   It submits the earlier participant messages and the request to api-rs
+   with their Zulip message IDs. This fills gaps after an interrupted hand-off.
+6. It starts an execution. When an execution is already running, api-rs
+   steers it with newly stored messages only. The bot then reacts with
+   ⏳ (`time_ticking`). The agent gets the steering message with the name of
+   its sender. The flags of a steering message do not apply. The bot says so.
 7. It renews a typing notification until the execution ends. It posts each
    progress update of api-rs in the conversation. Then it posts the final
    answer and replaces 👀 with ✅ (`check`) or ❌ (`cross_mark`).
@@ -125,12 +127,15 @@ default models from the harness config that the sandbox image bakes in.
 `CENTAUR_PI_MODEL`, and `CENTAUR_OMP_MODEL` replace those defaults. The chart
 copies them from `sandbox.extraEnv`.
 
-## Agent posts
+## Agent messages and files
 
-The `zulip` connector lets the agent post to its conversation.
+The `zulip` connector uses the sandbox's current topic or direct conversation.
+`zulip.read_messages` reads the most recent messages. It accepts an optional
+`before_message_id` for earlier pages and an optional `limit` from 1 to 100
+(default 20). api-rs derives the conversation from the sandbox's session.
 `zulip.upload_file` uploads a sandbox file and posts a message that links it.
 `zulip.post_message` posts a Markdown message. The agent's final answer still
-comes from the bot. The connector calls `POST /api/zulip/files` and
+comes from the bot. The write tools call `POST /api/zulip/files` and
 `POST /api/zulip/messages` on api-rs with the sandbox token. api-rs finds the
 session that holds the sandbox and posts to its Zulip conversation as the bot.
 A request cannot name another conversation. api-rs streams a file of up to
@@ -173,9 +178,10 @@ the message. The bot reads the links of the rendered message in the same way.
 It reads them only for a message whose text contains `user_uploads/`. Text in
 code and a bare path are not links.
 
-The bot downloads the files of the request and of the earlier messages with
-its own credentials. The request comes first. The earlier messages follow from
-the newest to the oldest. One turn attaches at most 20 files and at most
+The bot downloads the request's files first. It then considers files in
+participant messages after the previous hand-off, from newest to oldest.
+On an explicit harness switch it also considers earlier files in the history
+window. Earlier messages keep their upload links in the execution prompt. One turn attaches at most 20 files and at most
 `ZULIPBOT_TURN_FILE_BYTES` bytes. The bot skips a file that does not fit. A
 later and smaller file can still fit.
 

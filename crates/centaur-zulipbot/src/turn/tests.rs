@@ -54,7 +54,7 @@ fn thread_keys_name_the_topic_or_the_direct_participants() {
 }
 
 #[test]
-fn context_starts_after_the_last_handled_message() {
+fn a_checked_message_and_its_answer_reach_the_next_execution() {
     let trigger = topic_message(10, ADA, "@**Centaur** and now?", true);
     let conversation = conversation(&trigger);
     let key = thread_key(&conversation).unwrap();
@@ -85,7 +85,10 @@ fn context_starts_after_the_last_handled_message() {
         .iter()
         .map(|message| message.client_message_id.as_deref().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(ids, ["4", "10"]);
+    assert_eq!(ids, ["1", "2", "4", "10"]);
+    let file_ids = turn.by_file_priority().map(|m| m.id.0).collect::<Vec<_>>();
+    assert_eq!(file_ids, [10, 4]);
+    assert!(!turn.is_first());
     assert!(
         appended
             .iter()
@@ -102,10 +105,12 @@ fn context_starts_after_the_last_handled_message() {
         "{context}"
     );
     assert!(context.contains("the topic \"Deploys\" in the channel #engineering"));
-    assert!(context.contains("Messages sent since the previous request"));
-    assert!(context.contains("1. Grace Hopper (user 9):\n   I disagree\n   strongly"));
-    assert!(!context.contains("old chatter"));
-    assert!(!context.contains("first answer"));
+    assert!(context.contains("Earlier messages in this conversation"));
+    assert!(context.contains("1. Grace Hopper (user 9):\n   old chatter"));
+    assert!(context.contains("2. Ada Lovelace (user 7):\n   @**Centaur** first"));
+    assert!(context.contains("3. You, in an earlier answer:\n   first answer"));
+    assert!(context.contains("4. Grace Hopper (user 9):\n   I disagree\n   strongly"));
+    assert!(!context.contains("and now?"));
 }
 
 /// Returns the IDs of the messages that `history` adds to a new request.
@@ -142,7 +147,7 @@ fn a_stop_command_neither_ends_the_context_nor_joins_it() {
         reacted(topic_message(5, ADA, "@**Centaur** stop", true), &["check"]),
     ];
 
-    assert_eq!(stored_ids(history), ["4", "10"]);
+    assert_eq!(stored_ids(history), ["2", "4", "10"]);
 }
 
 #[test]
@@ -160,19 +165,19 @@ fn a_failed_request_does_not_end_the_context() {
         ),
     ];
 
-    assert_eq!(stored_ids(history), ["4", "5", "10"]);
+    assert_eq!(stored_ids(history), ["2", "4", "5", "10"]);
 }
 
 #[test]
-fn a_stopped_or_steered_request_ends_the_context() {
-    for emoji in ["stop_sign", "time_ticking"] {
+fn hand_off_reactions_cannot_hide_missing_session_messages() {
+    for emoji in ["eyes", "check", "stop_sign", "time_ticking"] {
         let history = vec![
             topic_message(4, GRACE, "the logs are in #ops", false),
             reacted(topic_message(5, ADA, "@**Centaur** look", true), &[emoji]),
             topic_message(6, GRACE, "and staging", false),
         ];
 
-        assert_eq!(stored_ids(history), ["6", "10"], "{emoji}");
+        assert_eq!(stored_ids(history), ["4", "5", "6", "10"], "{emoji}");
     }
 }
 
@@ -228,6 +233,7 @@ fn a_direct_message_without_history_names_only_the_requester() {
         .as_str()
         .unwrap()
         .to_owned();
+    assert!(turn.is_first());
     assert!(context.contains("in a direct message to you"));
     assert!(!context.contains("oldest first"));
 }

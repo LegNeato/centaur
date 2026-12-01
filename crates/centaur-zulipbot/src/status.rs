@@ -47,11 +47,9 @@ impl Status {
         !matches!(self, Self::Working)
     }
 
-    /// Returns true when the status marks a message that the session holds.
-    /// [`Status::Failed`] also marks a rejected request and a failed
-    /// hand-off. The bot stored neither. It therefore counts a failed message
-    /// as not stored.
-    pub const fn marks_stored(self) -> bool {
+    /// Marks a hand-off for upload priority and first-answer settings. A
+    /// failed request can be rejected before its uploads were downloaded.
+    pub const fn marks_handoff(self) -> bool {
         !matches!(self, Self::Failed)
     }
 
@@ -94,15 +92,15 @@ mod tests {
     }
 
     #[test]
-    fn only_a_failed_message_may_be_missing_from_the_session() {
-        assert!(!Status::Failed.marks_stored());
+    fn a_failed_hand_off_does_not_end_the_upload_window() {
+        assert!(!Status::Failed.marks_handoff());
         for status in [
             Status::Working,
             Status::Steered,
             Status::Answered,
             Status::Stopped,
         ] {
-            assert!(status.marks_stored(), "{status:?}");
+            assert!(status.marks_handoff(), "{status:?}");
         }
     }
 

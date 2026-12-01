@@ -66,20 +66,6 @@ pub fn create_request(
     }
 }
 
-/// Where the context of a turn starts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ContextStart {
-    /// After the last message that the bot handled. The session holds the
-    /// earlier messages.
-    AfterHandled,
-    /// At the oldest fetched message. The bot handled none of the fetched
-    /// messages.
-    Oldest,
-    /// At the oldest fetched message, with the bot's own answers. A harness
-    /// restart left the session without history.
-    Restart,
-}
-
 /// The message that starts work, with its choices and its sender.
 #[derive(Clone, Copy, Debug)]
 pub struct Request<'a> {
@@ -91,26 +77,24 @@ pub struct Request<'a> {
 }
 
 /// A message that starts work, together with its conversation and the
-/// messages that the session does not hold yet.
+/// messages that precede it.
 #[derive(Debug)]
 pub struct Turn<'a> {
     pub thread_key: &'a ThreadKey,
     pub conversation: &'a Conversation,
     pub request: Request<'a>,
     bot: UserId,
-    /// The earlier messages that the turn lists, oldest first. Only a turn
-    /// after a restart lists the bot's own messages.
-    context: Vec<Message>,
-    start: ContextStart,
+    /// The bounded Zulip history, oldest first, including the bot's replies.
+    history: Vec<Message>,
+    /// Index of the first historical message whose uploads to fetch.
+    uploads_from: usize,
+    restarted: bool,
 }
 
 impl<'a> Turn<'a> {
     /// Builds a turn from `history`. `history` holds the messages before the
-    /// request in oldest-first order. The session holds every message up
-    /// to the last request that the bot stored. The turn therefore keeps
-    /// only the later messages. After a harness restart the turn keeps all of
-    /// `history`. A stop command is not part of the conversation. The turn
-    /// leaves it out.
+    /// request in oldest-first order. A reaction records delivery progress,
+    /// but cannot establish what a fresh or resumed harness remembers.
     pub fn new(
         thread_key: &'a ThreadKey,
         conversation: &'a Conversation,
@@ -119,50 +103,43 @@ impl<'a> Turn<'a> {
         bot: UserId,
         restarted: bool,
     ) -> Self {
-        let history = history
-            .into_iter()
-            .filter(|message| !command::is_stop(&message.content));
-        let (context, start) = if restarted {
-            (history.collect(), ContextStart::Restart)
+        let mut history = history;
+        history.retain(|message| !command::is_stop(&message.content));
+        let uploads_from = if restarted {
+            0
         } else {
-            let history = history.collect::<Vec<_>>();
-            let last_handled = history
+            history
                 .iter()
-                .rposition(|message| Status::of(message, bot).is_some_and(Status::marks_stored));
-            let context = history
-                .into_iter()
-                .skip(last_handled.map_or(0, |index| index + 1))
-                .filter(|message| message.sender_id != bot)
-                .collect();
-            let start = match last_handled {
-                Some(_) => ContextStart::AfterHandled,
-                None => ContextStart::Oldest,
-            };
-            (context, start)
+                .rposition(|message| Status::of(message, bot).is_some_and(Status::marks_handoff))
+                .map_or(0, |index| index + 1)
         };
         Self {
             thread_key,
             conversation,
             request,
             bot,
-            context,
-            start,
+            history,
+            uploads_from,
+            restarted,
         }
     }
 
     /// Returns true when the bot answered none of the fetched messages of the
     /// conversation.
     pub fn is_first(&self) -> bool {
-        self.start == ContextStart::Oldest
+        !self.restarted && self.uploads_from == 0
     }
 
     /// Returns the messages in the order of their download priority. The
-    /// trigger comes first. The context follows from the newest message to
-    /// the oldest. A download budget therefore favors the newest files.
+    /// trigger comes first, followed by earlier messages with new uploads
+    /// in newest-first order. A harness switch fetches from the whole window.
     pub fn by_file_priority(&self) -> impl Iterator<Item = &Message> {
-        [self.request.message]
-            .into_iter()
-            .chain(self.others().rev())
+        std::iter::once(self.request.message).chain(
+            self.history[self.uploads_from..]
+                .iter()
+                .rev()
+                .filter(|message| message.sender_id != self.bot),
+        )
     }
 
     /// Returns the request that stores the context and the trigger. Each
@@ -228,17 +205,14 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// Returns the context messages of other senders, oldest first.
-    fn others(&self) -> impl DoubleEndedIterator<Item = &Message> {
-        self.context
+    /// Offer every earlier participant message to api-rs so an interrupted
+    /// hand-off can recover missing records. The store deduplicates by ID
+    /// and steers the running execution only with newly stored messages.
+    fn messages(&self) -> impl Iterator<Item = &Message> {
+        self.history
             .iter()
             .filter(|message| message.sender_id != self.bot)
-    }
-
-    /// Returns the messages that the session stores. These are the context
-    /// messages of other senders and then the trigger.
-    fn messages(&self) -> impl Iterator<Item = &Message> {
-        self.others().chain([self.request.message])
+            .chain([self.request.message])
     }
 
     /// Returns the text that the session stores for `message`: a line that
@@ -257,8 +231,7 @@ impl<'a> Turn<'a> {
     }
 
     /// Returns the text that precedes the request. The text names the sender
-    /// and the conversation. It also lists the messages that the agent has
-    /// not seen.
+    /// and the conversation and lists the earlier messages in that conversation.
     fn context_text(&self) -> String {
         let place = match self.conversation {
             Conversation::Topic {
@@ -280,18 +253,14 @@ impl<'a> Turn<'a> {
             self.request.message.sender_id,
             self.request.requester.context(),
         );
-        if !self.context.is_empty() {
-            text.push_str(match self.start {
-                ContextStart::AfterHandled => {
-                    "\nMessages sent since the previous request, oldest first:\n"
-                }
-                ContextStart::Oldest => "\nEarlier messages in this conversation, oldest first:\n",
-                ContextStart::Restart => {
-                    "\nThis conversation moved to a new agent harness. The harness has no \
-                     history. Earlier messages in this conversation, oldest first:\n"
-                }
+        if !self.history.is_empty() {
+            text.push_str(if self.restarted {
+                "\nThis conversation moved to a new agent harness. The harness has no \
+                 history. Earlier messages in this conversation, oldest first:\n"
+            } else {
+                "\nEarlier messages in this conversation, oldest first:\n"
             });
-            for (index, message) in self.context.iter().enumerate() {
+            for (index, message) in self.history.iter().enumerate() {
                 // Writing to a `String` cannot fail.
                 let _ = if message.sender_id == self.bot {
                     write!(text, "\n{}. You, in an earlier answer:\n", index + 1)

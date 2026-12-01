@@ -92,6 +92,52 @@ impl ZulipClient {
         })
     }
 
+    /// Reads one page from exactly this topic or group of DM participants.
+    pub async fn conversation_messages(
+        &self,
+        recipient: &Recipient,
+        before: Option<MessageId>,
+        limit: u32,
+    ) -> Result<Vec<Message>, ZulipError> {
+        let empty_topic = matches!(recipient, Recipient::Topic { topic, .. } if topic.is_empty());
+        self.message_page(recipient.narrow(), before, limit, empty_topic)
+            .await
+    }
+
+    async fn message_page(
+        &self,
+        narrow: Value,
+        before: Option<MessageId>,
+        limit: u32,
+        empty_topic: bool,
+    ) -> Result<Vec<Message>, ZulipError> {
+        #[derive(Deserialize)]
+        struct Body {
+            messages: Vec<Value>,
+        }
+        let (anchor, include_anchor) = match before {
+            Some(before) => (before.to_string(), false),
+            None => ("newest".to_owned(), true),
+        };
+        let request = self.request(Method::GET, "messages").query(&[
+            ("anchor", anchor),
+            ("include_anchor", include_anchor.to_string()),
+            ("num_before", limit.to_string()),
+            ("num_after", "0".to_owned()),
+            ("narrow", narrow.to_string()),
+            ("apply_markdown", "false".to_owned()),
+            ("client_gravatar", "true".to_owned()),
+        ]);
+        // Zulip otherwise returns an empty topic under its configured display name.
+        let request = if empty_topic {
+            request.query(&[("allow_empty_topic_name", "true")])
+        } else {
+            request
+        };
+        let body: Body = self.call(request).await?;
+        Ok(parse_each(body.messages, "message"))
+    }
+
     /// Sends `content` to `recipient`.
     pub async fn send_message_to(
         &self,
@@ -340,15 +386,11 @@ impl ZulipApi for ZulipClient {
     }
 
     async fn messages(&self, history: History<'_>, limit: u32) -> Result<Vec<Message>, ZulipError> {
-        #[derive(Deserialize)]
-        struct Body {
-            messages: Vec<Value>,
-        }
         let (narrow, before) = match history {
             History::Conversation {
                 conversation,
                 before,
-            } => (conversation.narrow(), Some(before)),
+            } => (conversation.recipient().narrow(), Some(before)),
             History::Mentions { before } => {
                 (json!([{"operator": "is", "operand": "mentioned"}]), before)
             }
@@ -356,21 +398,7 @@ impl ZulipApi for ZulipClient {
                 (json!([{"operator": "is", "operand": "dm"}]), before)
             }
         };
-        let (anchor, include_anchor) = match before {
-            Some(before) => (before.to_string(), false),
-            None => ("newest".to_owned(), true),
-        };
-        let request = self.request(Method::GET, "messages").query(&[
-            ("anchor", anchor),
-            ("include_anchor", include_anchor.to_string()),
-            ("num_before", limit.to_string()),
-            ("num_after", "0".to_owned()),
-            ("narrow", narrow.to_string()),
-            ("apply_markdown", "false".to_owned()),
-            ("client_gravatar", "true".to_owned()),
-        ]);
-        let body: Body = self.call(request).await?;
-        Ok(parse_each(body.messages, "message"))
+        self.message_page(narrow, before, limit, false).await
     }
 
     async fn send_message(
