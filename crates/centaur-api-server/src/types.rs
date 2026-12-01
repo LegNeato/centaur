@@ -12,6 +12,10 @@ use thiserror::Error;
 #[derive(Clone, Debug, Serialize)]
 pub struct SessionContextResponse {
     pub thread_key: ThreadKey,
+    /// Absent when storage could not be read. A delivery client must then
+    /// withhold output because the session may contain repository data.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_accessed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// The chat surface of the thread. It adds `platform` and the object of

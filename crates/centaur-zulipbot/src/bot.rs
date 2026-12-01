@@ -431,20 +431,64 @@ impl<Z: ZulipApi, S: Sessions> Bot<Z, S> {
         }
     }
 
+    /// Sessions retain their history when their channel's membership changes.
+    async fn audience_allows(&self, conversation: &Conversation, key: &ThreadKey) -> bool {
+        let Some(channel) = conversation.channel_id() else {
+            return true;
+        };
+        match self.sessions.github_accessed(key).await {
+            Ok(false) => true,
+            Ok(true) => self
+                .zulip
+                .internal_github_channel(channel)
+                .await
+                .unwrap_or(false),
+            Err(_) => false,
+        }
+    }
+
+    async fn post(&self, conversation: &Conversation, text: &str) -> bool {
+        self.post_parts(conversation, text, None).await
+    }
+
+    async fn post_session_output(&self, conversation: &Conversation, text: &str) -> bool {
+        let Some(key) = turn::thread_key(conversation) else {
+            return false;
+        };
+        self.post_parts(conversation, text, Some(&key)).await
+    }
+
     /// Posts `text` in parts that fit the server's length limit. It returns
     /// true when every part was posted. A send repeats only when Zulip surely
     /// did not post the part. A repeat after a timeout could post it twice.
-    async fn post(&self, conversation: &Conversation, text: &str) -> bool {
+    async fn post_parts(
+        &self,
+        conversation: &Conversation,
+        text: &str,
+        key: Option<&ThreadKey>,
+    ) -> bool {
         let limit = self.server_settings().max_message_length;
         for part in split_message(text, limit) {
-            if let Err(error) = Backoff::REQUEST
-                .retry_when("send_message", ZulipError::is_unsent, || {
-                    self.zulip.send_message(conversation, &part)
+            match Backoff::REQUEST
+                .retry_when("send_message", ZulipError::is_unsent, || async {
+                    if let Some(key) = key
+                        && !self.audience_allows(conversation, key).await
+                    {
+                        return Ok(None);
+                    }
+                    self.zulip.send_message(conversation, &part).await.map(Some)
                 })
                 .await
             {
-                error!(event = "zulipbot_send_failed", %error);
-                return false;
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    warn!(event = "zulipbot_output_withheld");
+                    return false;
+                }
+                Err(error) => {
+                    error!(event = "zulipbot_send_failed", %error);
+                    return false;
+                }
             }
         }
         true

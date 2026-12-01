@@ -119,6 +119,13 @@ async fn post_file(
         .await
         .map_err(zulip_failure)?
         .to_string();
+    // Uploads can stream for minutes. Check the same recipient immediately
+    // before sharing the returned link.
+    if session_recipient(&state, &context).await? != recipient {
+        return Err(ApiError::Forbidden(
+            "the file destination changed during the upload".to_owned(),
+        ));
+    }
     let content = file_message(file_name, &upload, query.comment.as_deref());
     let message_id = client
         .send_message_to(&recipient, &content)
@@ -137,11 +144,33 @@ async fn session_recipient(
     state: &AppState,
     context: &SandboxContext,
 ) -> Result<Recipient, ApiError> {
-    let thread_keys = state
-        .runtime()?
+    let runtime = state.runtime()?;
+    let thread_keys = runtime
         .thread_keys_for_sandbox(&context.claims.sandbox_id)
         .await?;
-    Ok(recipient(&zulip_destination(&thread_keys)?))
+    let destination = zulip_destination(&thread_keys)?;
+    // The sandbox may have held repository data even if its channel changed
+    // membership since the GitHub request. Only its own topic may receive it.
+    for key in &thread_keys {
+        if runtime.session_delivery_context(key).await?.1 {
+            let ZulipDestination::Topic(topic) = &destination else {
+                return Err(ApiError::Forbidden(
+                    "unverified repository audience".to_owned(),
+                ));
+            };
+            if thread_keys.len() != 1
+                || !client()?
+                    .internal_github_channel(ChannelId(topic.channel_id()))
+                    .await
+                    .map_err(zulip_failure)?
+            {
+                return Err(ApiError::Forbidden(
+                    "unverified repository audience".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(recipient(&destination))
 }
 
 /// Returns the one Zulip conversation among the thread keys of a sandbox.
@@ -211,7 +240,7 @@ enum ConfigError {
 
 /// Returns the client of the bot account. The first call reads the
 /// environment and logs a missing or invalid setting.
-fn client() -> Result<&'static ZulipClient, ApiError> {
+pub(crate) fn client() -> Result<&'static ZulipClient, ApiError> {
     static CLIENT: OnceLock<Option<ZulipClient>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {

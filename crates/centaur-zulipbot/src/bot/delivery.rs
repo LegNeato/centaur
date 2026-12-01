@@ -98,7 +98,7 @@ impl<Z: ZulipApi, S: Sessions> Bot<Z, S> {
             }
         };
         if let Some(answer) = answer
-            && !self.post(conversation, &answer).await
+            && !self.post_session_output(conversation, &answer).await
         {
             status = Status::Failed;
         }
@@ -177,7 +177,7 @@ impl<Z: ZulipApi, S: Sessions> Bot<Z, S> {
             debug!(event = "zulipbot_progress_update_stale", execution_id = %update.execution_id);
             return;
         }
-        self.post(conversation, &update.text).await;
+        self.post_session_output(conversation, &update.text).await;
         self.set_typing(conversation, true).await;
     }
 }

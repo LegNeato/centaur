@@ -631,18 +631,19 @@ async fn get_session_context(
     let runtime = state.runtime()?;
     let thread_key = ThreadKey::try_from(raw_thread_key)?;
     authorize_principal_session_read(&runtime, &caller, &thread_key).await?;
-    let title = match runtime.session_title(&thread_key).await {
-        Ok(title) => title,
+    let (title, github_accessed) = match runtime.session_delivery_context(&thread_key).await {
+        Ok((title, github_accessed)) => (title, Some(github_accessed)),
         Err(error) => {
             tracing::warn!(
                 thread_key = %thread_key,
                 %error,
-                "failed to load optional session title"
+                "failed to load session delivery context"
             );
-            None
+            (None, None)
         }
     };
     Ok(Json(SessionContextResponse {
+        github_accessed,
         destination: thread_key.chat_destination(),
         title,
         thread_key,

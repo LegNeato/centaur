@@ -778,6 +778,18 @@ impl SessionRuntime {
             .unwrap_or(HarnessType::Codex)
     }
 
+    pub async fn mark_github_accessed(&self, key: &ThreadKey) -> Result<(), SessionRuntimeError> {
+        Ok(self.store.mark_github_accessed(key).await?)
+    }
+
+    /// The title and sticky outbound audience restriction of this thread.
+    pub async fn session_delivery_context(
+        &self,
+        key: &ThreadKey,
+    ) -> Result<(Option<String>, bool), SessionRuntimeError> {
+        Ok(self.store.session_delivery_context(key).await?)
+    }
+
     pub async fn session_title(
         &self,
         thread_key: &ThreadKey,

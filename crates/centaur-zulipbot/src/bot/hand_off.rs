@@ -107,6 +107,11 @@ impl<Z: ZulipApi, S: Sessions> Bot<Z, S> {
         let session = self
             .open_session(conversation, thread_key, &selection)
             .await?;
+        if !self.audience_allows(conversation, thread_key).await {
+            warn!(event = "zulipbot_session_audience_unverified", message_id = %message.id);
+            self.finish(message.id, Status::Failed).await;
+            return Ok(HandOff::Rejected);
+        }
         if rejected {
             self.post(conversation, SELECTION_ERROR_NOTICE).await;
             self.finish(message.id, Status::Failed).await;

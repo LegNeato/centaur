@@ -308,6 +308,40 @@ impl PgSessionStore {
         row.try_into()
     }
 
+    /// Record that repository material may have entered this thread before
+    /// sending the first upstream request. Concurrent calls only set the bit.
+    pub async fn mark_github_accessed(&self, key: &ThreadKey) -> Result<(), SessionStoreError> {
+        let exists: bool = sqlx::query_scalar(
+            "WITH marked AS (
+                UPDATE sessions SET github_accessed = true
+                WHERE thread_key = $1 AND NOT github_accessed
+             )
+             SELECT EXISTS (SELECT 1 FROM sessions WHERE thread_key = $1)",
+        )
+        .bind(key.as_str())
+        .fetch_one(&self.pool)
+        .await?;
+        if !exists {
+            return Err(SessionStoreError::NotFound {
+                thread_key: key.as_str().to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    pub async fn session_delivery_context(
+        &self,
+        key: &ThreadKey,
+    ) -> Result<(Option<String>, bool), SessionStoreError> {
+        sqlx::query_as("SELECT title, github_accessed FROM sessions WHERE thread_key = $1")
+            .bind(key.as_str())
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or_else(|| SessionStoreError::NotFound {
+                thread_key: key.as_str().to_owned(),
+            })
+    }
+
     pub async fn get_session_title(
         &self,
         thread_key: &ThreadKey,
@@ -2476,6 +2510,39 @@ mod tests {
             .await
             .expect("run migrations");
         Some(store)
+    }
+
+    #[tokio::test]
+    async fn repository_disclosure_survives_session_reuse_and_client_metadata() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let key = ThreadKey::parse(format!("test:repo-disclosure-{}", Uuid::new_v4())).unwrap();
+        assert!(store.mark_github_accessed(&key).await.is_err());
+        store
+            .create_or_get_session(
+                &key,
+                &HarnessType::Codex,
+                None,
+                json!({"github_accessed": true}),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert!(!store.session_delivery_context(&key).await.unwrap().1);
+        store.mark_github_accessed(&key).await.unwrap();
+        store.mark_github_accessed(&key).await.unwrap();
+        store
+            .create_or_get_session_merging_metadata(
+                &key,
+                &HarnessType::Codex,
+                None,
+                json!({"github_accessed": false}),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert!(store.session_delivery_context(&key).await.unwrap().1);
     }
 
     #[tokio::test]

@@ -23,6 +23,7 @@ pub struct FakeZulip {
 
 #[derive(Default)]
 struct State {
+    github_audiences: VecDeque<bool>,
     bots: Vec<UserId>,
     guests: Vec<UserId>,
     profiles: HashMap<UserId, Profile>,
@@ -84,6 +85,11 @@ pub fn registration(queue_id: &str, last_event_id: i64) -> Registration {
 }
 
 impl FakeZulip {
+    pub fn with_github_audiences(self, results: impl IntoIterator<Item = bool>) -> Self {
+        self.state().github_audiences.extend(results);
+        self
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap()
     }
@@ -318,6 +324,10 @@ fn in_conversation(message: &Message, conversation: &Conversation) -> bool {
 }
 
 impl ZulipApi for FakeZulip {
+    async fn internal_github_channel(&self, _id: ChannelId) -> Result<bool, ZulipError> {
+        Ok(self.state().github_audiences.pop_front().unwrap_or(false))
+    }
+
     async fn own_user(&self) -> Result<User, ZulipError> {
         Ok(User {
             user_id: BOT,
