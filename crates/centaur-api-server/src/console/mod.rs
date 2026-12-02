@@ -328,9 +328,22 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let app = crate::build_router_with_app_state(
-            AppState::unready(crate::ApiAuthConfig::testing("test-secret"))
-                .with_console_session(config),
+        let state = AppState::unready(crate::ApiAuthConfig::testing("test-secret"))
+            .with_console_session(config);
+        let broker = "/internal/github/installation-token";
+        let disabled = crate::routes::build_router(state.clone(), false);
+        assert_eq!(
+            send(&disabled, INTERNAL_HOST, Method::POST, broker, &[])
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        let app = crate::routes::build_router(state, true);
+        assert_eq!(
+            send(&app, INTERNAL_HOST, Method::POST, broker, &[])
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
         );
 
         // api-rs health and metrics routes are not on the Console host.
@@ -340,6 +353,7 @@ mod tests {
             (Method::GET, "/readyz"),
             (Method::GET, "/mcp"),
             (Method::POST, "/oauth/token"),
+            (Method::POST, broker),
             (Method::GET, "/.well-known/oauth-protected-resource"),
             (Method::GET, "/api/session/slack:example"),
             (Method::POST, "/api/webhooks/example"),
