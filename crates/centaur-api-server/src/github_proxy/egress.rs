@@ -19,6 +19,7 @@ use crate::{
     },
 };
 
+pub(crate) const PATH: &str = "/internal/github/installation-token";
 const AUDIENCE: &str = "centaur-github-egress";
 const READ_TOKEN: &str = "/var/run/centaur/github/read-token";
 

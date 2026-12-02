@@ -273,6 +273,11 @@ pub fn build_router_with_session_and_workflow_runtime(
 }
 
 pub fn build_router_with_app_state(state: AppState) -> Router {
+    let github_cli_reads = std::env::var("CENTAUR_ZULIP_GITHUB_CLI_READS").as_deref() == Ok("true");
+    build_router(state, github_cli_reads)
+}
+
+pub(crate) fn build_router(state: AppState, github_cli_reads: bool) -> Router {
     // Every protected route declares the capability it requires. The builder
     // attaches the unified authorization layer together with the declaration,
     // so a route cannot be added without one.
@@ -382,9 +387,9 @@ pub fn build_router_with_app_state(state: AppState) -> Router {
             .merge(crate::console::router(state.clone()))
             .fallback(crate::console::fallback);
     }
-    if std::env::var("CENTAUR_ZULIP_GITHUB_CLI_READS").as_deref() == Ok("true") {
+    if github_cli_reads {
         app = app.route(
-            "/internal/github/installation-token",
+            crate::github_proxy::egress::PATH,
             post(crate::github_proxy::egress::exchange)
                 .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
         );

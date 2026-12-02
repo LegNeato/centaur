@@ -121,7 +121,12 @@ fn canonical_public_host(host: &Host<&str>) -> String {
 fn is_api_rs_only(path: &str) -> bool {
     matches!(
         path,
-        "/healthz" | "/readyz" | "/metrics" | "/mcp" | "/oauth/token"
+        "/healthz"
+            | "/readyz"
+            | "/metrics"
+            | "/mcp"
+            | "/oauth/token"
+            | crate::github_proxy::egress::PATH
     ) || path == "/.well-known/oauth-protected-resource"
         || path.starts_with("/.well-known/oauth-protected-resource/")
         || API_RS_PREFIXES
@@ -234,6 +239,7 @@ mod tests {
             "/.well-known/oauth-protected-resource/mcp",
             "/api/session/slack:1",
             "/api/github/repos/acme/example",
+            "/internal/github/installation-token",
             "/api/zulip/messages",
             "/api/zulip/files",
             "/api/sandboxes/drain",
@@ -257,6 +263,7 @@ mod tests {
             "/oauth/token",
             "/api/session/slack:1",
             "/api/github/repos/acme/example",
+            "/internal/github/installation-token",
             "/api/zulip/messages",
             "/api/zulip/files",
             "/api/webhooks/hook",
@@ -279,6 +286,7 @@ mod tests {
             "/.well-known/oauth-authorization-server",
             "/assets/oauth-page/oauth.css",
             "/not-a-console-path",
+            "/internal/github/installation-token/other",
         ] {
             assert!(!is_internal_path(path), "{path}");
         }
